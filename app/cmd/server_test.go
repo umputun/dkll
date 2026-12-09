@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
@@ -26,15 +27,15 @@ func TestServer(t *testing.T) {
 	_, coll, teardown := mongo.MakeTestConnection(t)
 	defer teardown()
 
-	err := os.RemoveAll("/tmp/dkll-test")
-	assert.NoError(t, err)
+	dir := t.TempDir()
+	port, syslogPort := freePort(t), freePort(t)
 
 	opts := ServerOpts{
-		Port:               8080,
-		SyslogPort:         15514,
+		Port:               port,
+		SyslogPort:         syslogPort,
 		MongoURL:           getMongoURL(t) + "?db=test&collection=" + coll.Name(),
 		EnableMerged:       true,
-		FileBackupLocation: "/tmp/dkll-test",
+		FileBackupLocation: dir,
 		MongoMaxDocs:       100,
 	}
 	s := ServerCmd{ServerOpts: opts}
@@ -52,7 +53,7 @@ func TestServer(t *testing.T) {
 	time.Sleep(2 * time.Second) // let server start
 	log.Printf("start server checks")
 	// send 2 records
-	conn, err := net.Dial("tcp", "127.0.0.1:15514")
+	conn, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", syslogPort))
 	require.NoError(t, err)
 	n, err := fmt.Fprintf(conn, "2017-05-30T16:13:35-04:00 BigMac.local docker/cont1[63415]: message 123\n")
 	assert.NoError(t, err)
@@ -63,18 +64,18 @@ func TestServer(t *testing.T) {
 
 	time.Sleep(2 * time.Second) // allow background writes to finish
 
-	b, err := os.ReadFile("/tmp/dkll-test/dkll.log")
+	b, err := fs.ReadFile(os.DirFS(dir), "dkll.log")
 	assert.NoError(t, err)
 	expMerged := fmt.Sprintf("2017-05-30 15:13:35 -0500 CDT : BigMac."+
 		"local/cont1 [63415] - message 123\n%d-05-30 16:49:03 -0500 CDT : BigMac.local/cont2 [63416] - message blah\n",
 		time.Now().Year())
 	assert.Equal(t, expMerged, string(b))
 
-	b, err = os.ReadFile("/tmp/dkll-test/BigMac.local/cont1.log")
+	b, err = fs.ReadFile(os.DirFS(dir), "BigMac.local/cont1.log")
 	assert.NoError(t, err)
 	assert.Equal(t, "message 123\n", string(b))
 
-	b, err = os.ReadFile("/tmp/dkll-test/BigMac.local/cont2.log")
+	b, err = fs.ReadFile(os.DirFS(dir), "BigMac.local/cont2.log")
 	assert.NoError(t, err)
 	assert.Equal(t, "message blah\n", string(b))
 
@@ -83,7 +84,7 @@ func TestServer(t *testing.T) {
 	req := core.Request{}
 	require.NoError(t, json.NewEncoder(&buff).Encode(req))
 
-	resp, err := http.Post("http://127.0.0.1:8080/v1/find", "application/json", &buff)
+	resp, err := http.Post(fmt.Sprintf("http://127.0.0.1:%d/v1/find", port), "application/json", &buff)
 	require.NoError(t, err)
 	assert.Equal(t, 200, resp.StatusCode)
 	defer resp.Body.Close() // nolint
@@ -95,7 +96,7 @@ func TestServer(t *testing.T) {
 	assert.Equal(t, "cont1", recs[0].Container)
 	assert.Equal(t, 63415, recs[0].Pid)
 
-	resp, err = http.Get("http://127.0.0.1:8080/v1/last")
+	resp, err = http.Get(fmt.Sprintf("http://127.0.0.1:%d/v1/last", port))
 	require.NoError(t, err)
 	assert.Equal(t, 200, resp.StatusCode)
 	defer resp.Body.Close() // nolint

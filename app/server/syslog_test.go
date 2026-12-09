@@ -13,11 +13,12 @@ import (
 )
 
 func TestSyslog(t *testing.T) {
-	s := Syslog{Port: 15510}
+	port := freePort(t)
+	s := Syslog{Port: port}
 	ctx, cancel := context.WithCancel(context.Background())
 	ch, err := s.Go(ctx)
 	require.NoError(t, err)
-	conn, err := net.Dial("tcp", "127.0.0.1:15510")
+	conn, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", port))
 	require.NoError(t, err)
 
 	mu := sync.Mutex{}
@@ -55,7 +56,7 @@ func TestSyslog_CancelWhileReceiving(t *testing.T) {
 	// regression: shutdown closed the output channel during a send and stopped draining the handler channel
 	for i := range 10 {
 		t.Run(fmt.Sprintf("round %d", i), func(t *testing.T) {
-			s := Syslog{Port: 15600 + i}
+			s := Syslog{Port: freePort(t)}
 			ctx, cancel := context.WithCancel(context.Background())
 			t.Cleanup(cancel)
 			ch, err := s.Go(ctx)
@@ -92,4 +93,22 @@ func TestSyslog_CancelWhileReceiving(t *testing.T) {
 			}
 		})
 	}
+}
+
+func freePort(t *testing.T) int {
+	t.Helper()
+	for range 10 {
+		l, err := net.Listen("tcp", ":0") //nolint:gosec // servers under test bind all interfaces
+		require.NoError(t, err)
+		port := l.Addr().(*net.TCPAddr).Port
+		u, err := net.ListenPacket("udp", fmt.Sprintf(":%d", port))
+		require.NoError(t, l.Close())
+		if err != nil {
+			continue
+		}
+		require.NoError(t, u.Close())
+		return port
+	}
+	t.Fatal("no port free for both tcp and udp")
+	return 0
 }

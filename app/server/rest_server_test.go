@@ -128,7 +128,7 @@ type mockDataService struct {
 		v core.Request
 	}
 	maxRepeats int32
-	repeats    int32
+	repeats    atomic.Int32
 }
 
 func (m *mockDataService) Find(req core.Request) ([]core.LogEntry, error) {
@@ -140,21 +140,21 @@ func (m *mockDataService) Find(req core.Request) ([]core.LogEntry, error) {
 		return nil, errors.New("the error")
 	}
 
-	if m.maxRepeats > 0 && atomic.AddInt32(&m.repeats, 1) > m.maxRepeats {
+	if m.maxRepeats > 0 && m.repeats.Add(1) > m.maxRepeats {
 		return []core.LogEntry{}, nil
 	}
 
-	if atomic.LoadInt32(&m.repeats) == 5 { // slow empty response on req #5
+	if m.repeats.Load() == 5 { // slow empty response on req #5
 		time.Sleep(100 * time.Millisecond)
 		return []core.LogEntry{}, nil
 	}
 
-	if atomic.LoadInt32(&m.repeats) > 5 { // slow down responses
+	if m.repeats.Load() > 5 { // slow down responses
 		time.Sleep(100 * time.Millisecond)
 	}
 
 	ts := time.Date(2019, 5, 24, 20, 54, 30, 0, time.Local)
-	tsOffset := time.Minute * time.Duration(atomic.LoadInt32(&m.repeats)-1)
+	tsOffset := time.Minute * time.Duration(m.repeats.Load()-1)
 	recs := []core.LogEntry{
 		{ID: "5ce8718aef1d7346a5443a1f", Host: "h1", Container: "c1", Msg: "msg1", TS: ts.Add(0*time.Second + tsOffset)},
 		{ID: "5ce8718aef1d7346a5443a2f", Host: "h1", Container: "c2", Msg: "msg2", TS: ts.Add(1*time.Second + tsOffset)},

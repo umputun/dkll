@@ -92,10 +92,10 @@ func TestCliWithUnGrep(t *testing.T) {
 
 func TestLastID(t *testing.T) {
 
-	var count int64
+	var count atomic.Int64
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/last" && r.Method == "GET" {
-			if atomic.LoadInt64(&count) > 0 {
+			if count.Load() > 0 {
 				w.WriteHeader(400)
 				return
 			}
@@ -105,7 +105,7 @@ func TestLastID(t *testing.T) {
 
 			err := json.NewEncoder(w).Encode(&rec)
 			require.NoError(t, err)
-			atomic.AddInt64(&count, 1)
+			count.Add(1)
 		}
 	}))
 	defer ts.Close()
@@ -124,15 +124,15 @@ func TestLastID(t *testing.T) {
 }
 
 func TestCliFindFailedAndRestored(t *testing.T) {
-	var count int64
+	var count atomic.Int64
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 
-		if atomic.AddInt64(&count, 1) < 5 { // fail first 5 calls
+		if count.Add(1) < 5 { // fail first 5 calls
 			w.WriteHeader(400)
 			return
 		}
 
-		if atomic.AddInt64(&count, 1) > 6 { // stop on call 6
+		if count.Add(1) > 6 { // stop on call 6
 			err := json.NewEncoder(w).Encode([]core.LogEntry{})
 			require.NoError(t, err)
 			return
@@ -161,16 +161,16 @@ func TestCliFindFailedAndRestored(t *testing.T) {
 	_, err := c.Activate(context.Background(), core.Request{})
 	require.NoError(t, err)
 	assert.Equal(t, "h1:c1 - msg1\nh1:c2 - msg2\nh2:c1 - msg3\nh1:c1 - msg4\nh1:c2 - msg5\nh2:c2 - msg6\n", out.String())
-	assert.Equal(t, int64(8), atomic.LoadInt64(&count), "called 5 times by repeater")
+	assert.Equal(t, int64(8), count.Load(), "called 5 times by repeater")
 }
 
 func TestCliFindWrongResponse(t *testing.T) {
-	var count int64
+	var count atomic.Int64
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/find" && r.Method == "POST" {
 			_, _ = fmt.Fprint(w, "blah")
 		}
-		atomic.AddInt64(&count, 1)
+		count.Add(1)
 	}))
 	defer ts.Close()
 
@@ -180,19 +180,19 @@ func TestCliFindWrongResponse(t *testing.T) {
 		RepeaterStrategy: &strategy.FixedDelay{Repeats: 10, Delay: 1 * time.Millisecond}}, DisplayParams{Out: &out})
 	_, err := c.Activate(context.Background(), core.Request{})
 	assert.NotNil(t, err)
-	assert.Equal(t, int64(10), atomic.LoadInt64(&count), "called 10 times by repeater")
+	assert.Equal(t, int64(10), count.Load(), "called 10 times by repeater")
 }
 
 func TestCliFindFollow(t *testing.T) {
-	var count int64
+	var count atomic.Int64
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 
-		if atomic.LoadInt64(&count) > 5 {
+		if count.Load() > 5 {
 			require.NoError(t, json.NewEncoder(w).Encode([]core.LogEntry{}))
 			return
 		}
 		if r.URL.Path == "/v1/find" && r.Method == "POST" {
-			c := atomic.LoadInt64(&count)
+			c := count.Load()
 			ts := time.Date(2019, 5, 24, 20, 54, 30, 0, time.Local)
 			recs := []core.LogEntry{
 				{
@@ -203,7 +203,7 @@ func TestCliFindFollow(t *testing.T) {
 			}
 			require.NoError(t, json.NewEncoder(w).Encode(recs))
 		}
-		atomic.AddInt64(&count, 1)
+		count.Add(1)
 	}))
 	defer ts.Close()
 
@@ -216,22 +216,22 @@ func TestCliFindFollow(t *testing.T) {
 	_, err := c.Activate(ctx, core.Request{})
 	assert.NoError(t, err)
 	assert.Equal(t, "h1:c1 - msg0\nh1:c1 - msg1\nh1:c1 - msg2\nh1:c1 - msg3\nh1:c1 - msg4\nh1:c1 - msg5\n", out.String())
-	assert.Equal(t, int64(6), atomic.LoadInt64(&count), "called 6 times by repeater")
+	assert.Equal(t, int64(6), count.Load(), "called 6 times by repeater")
 }
 
 func TestCliFindFollowWithDelay(t *testing.T) {
-	var count int64
+	var count atomic.Int64
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		defer atomic.AddInt64(&count, 1)
-		if atomic.LoadInt64(&count) < 3 {
+		defer count.Add(1)
+		if count.Load() < 3 {
 			return
 		}
-		if atomic.LoadInt64(&count) > 5 {
+		if count.Load() > 5 {
 			require.NoError(t, json.NewEncoder(w).Encode([]core.LogEntry{}))
 			return
 		}
 		if r.URL.Path == "/v1/find" && r.Method == "POST" {
-			c := atomic.LoadInt64(&count)
+			c := count.Load()
 			ts := time.Date(2019, 5, 24, 20, 54, 30, 0, time.Local)
 			recs := []core.LogEntry{
 				{
@@ -258,10 +258,10 @@ func TestCliFindFollowWithDelay(t *testing.T) {
 
 func TestCliFindTail(t *testing.T) {
 
-	var count int64
+	var count atomic.Int64
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 
-		if atomic.LoadInt64(&count) > 5 {
+		if count.Load() > 5 {
 			require.NoError(t, json.NewEncoder(w).Encode([]core.LogEntry{}))
 			return
 		}
@@ -275,7 +275,7 @@ func TestCliFindTail(t *testing.T) {
 		}
 
 		if r.URL.Path == "/v1/find" && r.Method == "POST" {
-			if atomic.AddInt64(&count, 1) > 1 {
+			if count.Add(1) > 1 {
 				var recs []core.LogEntry
 				err := json.NewEncoder(w).Encode(recs)
 				require.NoError(t, err)
@@ -303,10 +303,10 @@ func TestCliFindTail(t *testing.T) {
 
 func TestCliFindTailFailed(t *testing.T) {
 
-	var count int64
+	var count atomic.Int64
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 
-		if atomic.LoadInt64(&count) > 5 {
+		if count.Load() > 5 {
 			require.NoError(t, json.NewEncoder(w).Encode([]core.LogEntry{}))
 			return
 		}
@@ -331,7 +331,7 @@ func TestCliFindTailFailed(t *testing.T) {
 }
 
 func prepTestServer(t *testing.T) *httptest.Server {
-	var count int64
+	var count atomic.Int64
 
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/find" && r.Method == "POST" {
@@ -340,7 +340,7 @@ func prepTestServer(t *testing.T) *httptest.Server {
 			assert.NoError(t, err)
 			t.Logf("request: %s", string(body))
 
-			if atomic.AddInt64(&count, 1) > 1 {
+			if count.Add(1) > 1 {
 				var recs []core.LogEntry
 				e := json.NewEncoder(w).Encode(recs)
 				require.NoError(t, e)

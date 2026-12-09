@@ -49,7 +49,7 @@ func TestClient(t *testing.T) {
 }
 
 func prepTestServer(t *testing.T) *httptest.Server {
-	var count int64
+	var count atomic.Int64
 
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/find" && r.Method == "POST" {
@@ -58,7 +58,7 @@ func prepTestServer(t *testing.T) *httptest.Server {
 			assert.NoError(t, err)
 			t.Logf("request: %s", string(body))
 
-			if atomic.AddInt64(&count, 1) > 1 {
+			if count.Add(1) > 1 {
 				var recs []core.LogEntry
 				e := json.NewEncoder(w).Encode(recs)
 				require.NoError(t, e)

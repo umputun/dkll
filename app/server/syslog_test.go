@@ -97,9 +97,18 @@ func TestSyslog_CancelWhileReceiving(t *testing.T) {
 
 func freePort(t *testing.T) int {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	port := l.Addr().(*net.TCPAddr).Port
-	require.NoError(t, l.Close())
-	return port
+	for range 10 {
+		l, err := net.Listen("tcp", ":0") //nolint:gosec // servers under test bind all interfaces
+		require.NoError(t, err)
+		port := l.Addr().(*net.TCPAddr).Port
+		u, err := net.ListenPacket("udp", fmt.Sprintf(":%d", port))
+		require.NoError(t, l.Close())
+		if err != nil {
+			continue
+		}
+		require.NoError(t, u.Close())
+		return port
+	}
+	t.Fatal("no port free for both tcp and udp")
+	return 0
 }

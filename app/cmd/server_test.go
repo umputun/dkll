@@ -29,6 +29,9 @@ func TestServer(t *testing.T) {
 
 	dir := t.TempDir()
 	port, syslogPort := freePort(t), freePort(t)
+	for syslogPort == port {
+		syslogPort = freePort(t)
+	}
 
 	opts := ServerOpts{
 		Port:               port,

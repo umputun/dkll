@@ -22,7 +22,7 @@ import (
 
 func TestRest_Run(t *testing.T) {
 	ds := &mockDataService{}
-	srv := RestServer{DataService: ds, Port: 10080}
+	srv := RestServer{DataService: ds, Port: freePort(t)}
 	ctx, cancel := context.WithCancel(context.Background())
 	time.AfterFunc(time.Millisecond*100, cancel)
 	err := srv.Run(ctx)

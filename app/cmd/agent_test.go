@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io/fs"
 	"log"
+	"math/rand/v2"
 	"net"
 	"os"
 	"strings"
@@ -22,10 +24,10 @@ func Test_Run(t *testing.T) {
 		t.Skip("skip docker tests")
 	}
 
-	defer os.RemoveAll("/tmp/logger.test")
+	dir := t.TempDir()
 	opts := AgentOpts{
 		DockerHost:    "unix:///var/run/docker.sock",
-		FilesLocation: "/tmp/logger.test",
+		FilesLocation: dir,
 		EnableFiles:   true,
 		MaxFileSize:   1,
 		MaxFilesCount: 10,
@@ -40,23 +42,23 @@ func Test_Run(t *testing.T) {
 }
 
 func TestDemoMode(t *testing.T) {
-	defer os.RemoveAll("/tmp/logger.test")
-	opts := AgentOpts{FilesLocation: "/tmp/logger.test", EnableFiles: true, MaxFileSize: 1, MaxFilesCount: 10,
+	dir := t.TempDir()
+	opts := AgentOpts{FilesLocation: dir, EnableFiles: true, MaxFileSize: 1, MaxFilesCount: 10,
 		DemoMode: true, DemoRecEvery: time.Millisecond * 100}
 	a := AgentCmd{AgentOpts: opts}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Millisecond*500)
 	defer cancel()
 	require.NoError(t, a.Run(ctx))
 
-	b, err := os.ReadFile("/tmp/logger.test/system/nginx.log")
+	b, err := fs.ReadFile(os.DirFS(dir), "system/nginx.log")
 	assert.NoError(t, err)
 	t.Log(string(b))
 }
 
 func Test_makeLogWriters(t *testing.T) {
-	defer os.RemoveAll("/tmp/logger.test")
+	dir := t.TempDir()
 
-	opts := AgentOpts{FilesLocation: "/tmp/logger.test", EnableFiles: true, MaxFileSize: 1, MaxFilesCount: 10}
+	opts := AgentOpts{FilesLocation: dir, EnableFiles: true, MaxFileSize: 1, MaxFilesCount: 10}
 	a := AgentCmd{AgentOpts: opts}
 	stdWr, errWr, err := a.makeLogWriters(context.Background(), "container1", "gr1")
 	require.NoError(t, err)
@@ -74,11 +76,11 @@ func Test_makeLogWriters(t *testing.T) {
 	_, err = errWr.Write([]byte("xxx123 line 2\n"))
 	assert.NoError(t, err)
 
-	r, err := os.ReadFile("/tmp/logger.test/gr1/container1.log")
+	r, err := fs.ReadFile(os.DirFS(dir), "gr1/container1.log")
 	assert.NoError(t, err)
 	assert.Equal(t, "abc line 1\nxxx123 line 2\n", string(r))
 
-	r, err = os.ReadFile("/tmp/logger.test/gr1/container1.err")
+	r, err = fs.ReadFile(os.DirFS(dir), "gr1/container1.err")
 	assert.NoError(t, err)
 	assert.Equal(t, "err line 1\nxxx123 line 2\n", string(r))
 
@@ -87,9 +89,9 @@ func Test_makeLogWriters(t *testing.T) {
 }
 
 func Test_makeLogWritersMixed(t *testing.T) {
-	defer os.RemoveAll("/tmp/logger.test")
+	dir := t.TempDir()
 
-	opts := AgentOpts{FilesLocation: "/tmp/logger.test", EnableFiles: true, MaxFileSize: 1, MaxFilesCount: 10, MixErr: true}
+	opts := AgentOpts{FilesLocation: dir, EnableFiles: true, MaxFileSize: 1, MaxFilesCount: 10, MixErr: true}
 	a := AgentCmd{AgentOpts: opts}
 	stdWr, errWr, err := a.makeLogWriters(context.Background(), "container1", "gr1")
 	require.NoError(t, err)
@@ -107,7 +109,7 @@ func Test_makeLogWritersMixed(t *testing.T) {
 	_, err = errWr.Write([]byte("xxx123 line 2\n"))
 	assert.NoError(t, err)
 
-	r, err := os.ReadFile("/tmp/logger.test/gr1/container1.log")
+	r, err := fs.ReadFile(os.DirFS(dir), "gr1/container1.log")
 	assert.NoError(t, err)
 	assert.Equal(t, "abc line 1\nxxx123 line 2\nerr line 1\nxxx123 line 2\n", string(r))
 
@@ -116,8 +118,8 @@ func Test_makeLogWritersMixed(t *testing.T) {
 }
 
 func Test_makeLogWritersWithJSON(t *testing.T) {
-	defer os.RemoveAll("/tmp/logger.test")
-	opts := AgentOpts{FilesLocation: "/tmp/logger.test", EnableFiles: true, MaxFileSize: 1, MaxFilesCount: 10, ExtJSON: true}
+	dir := t.TempDir()
+	opts := AgentOpts{FilesLocation: dir, EnableFiles: true, MaxFileSize: 1, MaxFilesCount: 10, ExtJSON: true}
 	a := AgentCmd{AgentOpts: opts}
 	stdWr, errWr, err := a.makeLogWriters(context.Background(), "container1", "gr1")
 	require.NoError(t, err)
@@ -126,11 +128,11 @@ func Test_makeLogWritersWithJSON(t *testing.T) {
 	_, err = stdWr.Write([]byte("abc line 1"))
 	assert.NoError(t, err)
 
-	r, err := os.ReadFile("/tmp/logger.test/gr1/container1.log")
+	r, err := fs.ReadFile(os.DirFS(dir), "gr1/container1.log")
 	assert.NoError(t, err)
 	assert.Contains(t, string(r), `"msg":"abc line 1","container":"container1","group":"gr1"`)
 
-	_, err = os.Stat("/tmp/logger.test/gr1/container1.err")
+	_, err = fs.Stat(os.DirFS(dir), "gr1/container1.err")
 	assert.NotNil(t, err)
 
 	assert.NoError(t, stdWr.Close())
@@ -173,9 +175,10 @@ func Test_makeLogWritersSyslogTCP(t *testing.T) {
 
 	var buf syncedBuffer
 	var wg sync.WaitGroup
-	startTCPServer(ctx, t, 5514, &wg, &buf)
+	port := freePort(t)
+	startTCPServer(ctx, t, port, &wg, &buf)
 
-	opts := AgentOpts{EnableSyslog: true, SyslogHost: "127.0.0.1:5514", SyslogProt: "tcp", SyslogPrefix: "docker/"}
+	opts := AgentOpts{EnableSyslog: true, SyslogHost: fmt.Sprintf("127.0.0.1:%d", port), SyslogProt: "tcp", SyslogPrefix: "docker/"}
 	a := AgentCmd{AgentOpts: opts}
 
 	stdWr, errWr, err := a.makeLogWriters(ctx, "container1", "gr1")
@@ -199,7 +202,7 @@ func Test_makeLogWritersSyslogTCP(t *testing.T) {
 	wg.Wait()
 	t.Log(buf.String())
 	res := strings.Split(buf.String(), "\n")
-	assert.Equal(t, 5, len(res), "4 messages + final eol")
+	require.Len(t, res, 5, "4 messages + final eol")
 	assert.Contains(t, res[0], "<30>")
 	assert.Contains(t, res[0], "docker/container1")
 	assert.Contains(t, res[0], ": abc line 1")
@@ -270,6 +273,33 @@ func startTCPServer(ctx context.Context, t *testing.T, port int, wg *sync.WaitGr
 		}
 	})
 	time.Sleep(50 * time.Millisecond)
+}
+
+func freePort(t *testing.T) int {
+	t.Helper()
+	for range 100 {
+		port := 20000 + rand.IntN(12000) //nolint:gosec // test port choice, not security
+		if !canBind("tcp", fmt.Sprintf(":%d", port)) || !canBind("tcp4", fmt.Sprintf("127.0.0.1:%d", port)) {
+			continue
+		}
+		u, err := net.ListenPacket("udp", fmt.Sprintf(":%d", port))
+		if err != nil {
+			continue
+		}
+		require.NoError(t, u.Close())
+		return port
+	}
+	t.Fatal("no port free for tcp and udp")
+	return 0
+}
+
+func canBind(network, addr string) bool {
+	l, err := net.Listen(network, addr) //nolint:gosec // servers under test bind all interfaces
+	if err != nil {
+		return false
+	}
+	_ = l.Close()
+	return true
 }
 
 type syncedBuffer struct {

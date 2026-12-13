@@ -1,7 +1,6 @@
 package server
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -128,13 +127,12 @@ func TestMongo_FindEmpty(t *testing.T) {
 }
 
 func TestMongo_Init(t *testing.T) {
-	mg, _, teardown := mongo.MakeTestConnection(t)
+	mg, coll, teardown := mongo.MakeTestConnection(t)
 	defer teardown()
-	require.NoError(t, mg.Database("test").Collection("test_msgs").Drop(context.Background()))
 
-	_, err := NewMongo(mg, MongoParams{DBName: "test", Collection: "test_msgs"})
+	_, err := NewMongo(mg, MongoParams{DBName: "test", Collection: coll.Name()})
 	require.NoError(t, err)
 
-	_, err = NewMongo(mg, MongoParams{DBName: "test", Collection: "test_msgs"})
+	_, err = NewMongo(mg, MongoParams{DBName: "test", Collection: coll.Name()})
 	require.NoError(t, err)
 }

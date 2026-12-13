@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"fmt"
+	"math/rand/v2"
 	"net"
 	"sync"
 	"testing"
@@ -97,18 +98,27 @@ func TestSyslog_CancelWhileReceiving(t *testing.T) {
 
 func freePort(t *testing.T) int {
 	t.Helper()
-	for range 10 {
-		l, err := net.Listen("tcp", ":0") //nolint:gosec // servers under test bind all interfaces
-		require.NoError(t, err)
-		port := l.Addr().(*net.TCPAddr).Port
+	for range 100 {
+		port := 20000 + rand.IntN(12000) //nolint:gosec // test port choice, not security
+		if !canBind("tcp", fmt.Sprintf(":%d", port)) || !canBind("tcp4", fmt.Sprintf("127.0.0.1:%d", port)) {
+			continue
+		}
 		u, err := net.ListenPacket("udp", fmt.Sprintf(":%d", port))
-		require.NoError(t, l.Close())
 		if err != nil {
 			continue
 		}
 		require.NoError(t, u.Close())
 		return port
 	}
-	t.Fatal("no port free for both tcp and udp")
+	t.Fatal("no port free for tcp and udp")
 	return 0
+}
+
+func canBind(network, addr string) bool {
+	l, err := net.Listen(network, addr) //nolint:gosec // servers under test bind all interfaces
+	if err != nil {
+		return false
+	}
+	_ = l.Close()
+	return true
 }

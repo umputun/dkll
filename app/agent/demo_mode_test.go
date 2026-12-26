@@ -26,6 +26,14 @@ func TestDemoEmitter_Logs(t *testing.T) {
 	})
 }
 
+func TestDemo_singleLineEntries(t *testing.T) {
+	for name, entries := range map[string][]string{"nginx": nginxDemo, "mongo": mongoDemo, "rest": restDemo} {
+		for _, entry := range entries {
+			assert.NotContains(t, entry, "\n", name)
+		}
+	}
+}
+
 type mockDemoWriter struct {
 	sync.Mutex
 	bytes.Buffer

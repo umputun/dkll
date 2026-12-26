@@ -11,6 +11,7 @@ import (
 
 	docker "github.com/fsouza/go-dockerclient"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestDemoEmitter_Logs(t *testing.T) {
@@ -31,6 +32,19 @@ func TestDemo_singleLineEntries(t *testing.T) {
 		for _, entry := range entries {
 			assert.NotContains(t, entry, "\n", name)
 		}
+	}
+}
+
+func TestDemoEmitter_LogsPicksEveryEntry(t *testing.T) {
+	for name, entries := range map[string][]string{"nginx": nginxDemo, "mongo": mongoDemo, "rest": restDemo} {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
+			defer cancel()
+			wr := mockDemoWriter{}
+			d := DemoEmitter{time.Second}
+			require.EqualError(t, d.Logs(docker.LogsOptions{Context: ctx, Container: name, OutputStream: &wr}), "context deadline exceeded")
+			assert.Contains(t, wr.Get(), entries[len(entries)-1], name)
+		})
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -18,6 +19,15 @@ import (
 
 	"github.com/umputun/dkll/app/core"
 )
+
+func TestMain(m *testing.M) {
+	tz, err := time.LoadLocation("America/Chicago")
+	if err != nil {
+		panic(err)
+	}
+	time.Local = tz
+	os.Exit(m.Run())
+}
 
 func TestCli(t *testing.T) {
 

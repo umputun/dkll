@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	docker "github.com/fsouza/go-dockerclient"
@@ -32,21 +33,23 @@ func TestAgent(t *testing.T) {
 }
 
 func TestDemo(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
 
-	lwr, ewr := mockWriter{}, mockWriter{}
-	el := EventLoop{
-		WriterFactory: func(context.Context, string, string) (logWriter, errWriter io.WriteCloser, err error) {
-			return &lwr, &ewr, nil
-		},
-		Events:     NewDemoEventNotifier(ctx),
-		LogEmitter: &DemoEmitter{Duration: 100 * time.Millisecond},
-	}
-	time.AfterFunc(time.Millisecond*1000, cancel)
-	el.Run(ctx)
-	wrStrings := lwr.Get()
-	t.Logf("%v", wrStrings)
-	assert.True(t, len(wrStrings) >= 25 && len(wrStrings) <= 35, len(wrStrings))
+		lwr, ewr := mockWriter{}, mockWriter{}
+		el := EventLoop{
+			WriterFactory: func(context.Context, string, string) (logWriter, errWriter io.WriteCloser, err error) {
+				return &lwr, &ewr, nil
+			},
+			Events:     NewDemoEventNotifier(ctx),
+			LogEmitter: &DemoEmitter{Duration: 100 * time.Millisecond},
+		}
+		time.AfterFunc(time.Millisecond*1050, cancel)
+		el.Run(ctx)
+		wrStrings := lwr.Get()
+		t.Logf("%v", wrStrings)
+		assert.Len(t, wrStrings, 3*10+1, "10 messages from each of 3 containers with extra \n")
+	})
 }
 
 type mockLogClient struct{}

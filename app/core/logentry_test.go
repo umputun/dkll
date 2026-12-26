@@ -3,6 +3,7 @@ package core
 import (
 	"errors"
 	"fmt"
+	"os"
 	"strconv"
 	"testing"
 	"time"
@@ -10,6 +11,15 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestMain(m *testing.M) {
+	tz, err := time.LoadLocation("America/Chicago")
+	if err != nil {
+		panic(err)
+	}
+	time.Local = tz
+	os.Exit(m.Run())
+}
 
 func TestNewEntry(t *testing.T) {
 

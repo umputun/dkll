@@ -28,11 +28,11 @@ func (d *DemoEmitter) Logs(o docker.LogsOptions) error {
 			var line string
 			switch o.Container {
 			case "nginx":
-				line = nginxDemo[rand.Intn(len(nginxDemo)-1)] // nolint
+				line = nginxDemo[rand.Intn(len(nginxDemo))] // nolint
 			case "rest":
-				line = restDemo[rand.Intn(len(restDemo)-1)] // nolint
+				line = restDemo[rand.Intn(len(restDemo))] // nolint
 			case "mongo":
-				line = mongoDemo[rand.Intn(len(mongoDemo)-1)] // nolint
+				line = mongoDemo[rand.Intn(len(mongoDemo))] // nolint
 
 			}
 

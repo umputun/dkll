@@ -111,8 +111,8 @@ type Request struct {
 ### Storage
 
 DKLL server uses mongo db to save and access records. It is possible and almost trivial to replace mongo with different 
-backend by implementing 2 interfaces ([Publisher](https://github.com/umputun/dkll/blob/master/app/server/forwarder.go#L22) and 
-[DataService](https://github.com/umputun/dkll/blob/master/app/server/rest_server.go#L28)) with just 3 functions:
+backend by implementing 2 interfaces ([Publisher](https://github.com/umputun/dkll/blob/master/app/server/forwarder.go#L25) and 
+[DataService](https://github.com/umputun/dkll/blob/master/app/server/rest_server.go#L35)) with just 3 functions:
 
 - `Publish(records []core.LogEntry) (err error)`
 - `LastPublished() (entry core.LogEntry, err error)`
@@ -215,7 +215,7 @@ Help Options:
 
 ## Development 
 
-- go v1.11 and above required
+- go v1.26 and above required
 - repository uses modules and should be cloned outside of GOPATH
 - `dkll server` tests need mongo up and running, i.e. `docker run -d --name=mongo -p 27017:27017 mongo`
  

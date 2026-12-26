@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestMultiWriter_Write(t *testing.T) {
@@ -21,7 +22,7 @@ func TestMultiWriter_Write(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, 8, n)
 
-	s1, s2 := w1.String(), w1.String()
+	s1, s2 := w1.String(), w2.String()
 	assert.Equal(t, s1, s2, "both dest writers have the same data")
 	assert.True(t, strings.HasPrefix(w1.String(), `{"msg":"test 123"`))
 	t.Log(s1)
@@ -34,6 +35,25 @@ func TestMultiWriter_Write(t *testing.T) {
 	assert.Equal(t, 8, n)
 	assert.Equal(t, "test 123", w1.String())
 	assert.Equal(t, "test 123", w2.String())
+}
+
+func TestMultiWriter_WriteExtJSONLines(t *testing.T) {
+	wr := wrMock{}
+	writer := NewMultiWriterIgnoreErrors(&wr).WithExtJSON("c1", "g1")
+	for _, msg := range []string{"line 1\n", "line 2\n"} {
+		n, err := writer.Write([]byte(msg))
+		require.NoError(t, err)
+		assert.Equal(t, len(msg), n)
+	}
+
+	lines := strings.Split(wr.String(), "\n")
+	require.Len(t, lines, 3, "one line per record and nothing after the last line break")
+	assert.Empty(t, lines[2])
+	for i, msg := range []string{"line 1\n", "line 2\n"} {
+		j := jMsg{}
+		require.NoError(t, json.Unmarshal([]byte(lines[i]), &j))
+		assert.Equal(t, msg, j.Msg)
+	}
 }
 
 func TestMultiWriter_extJSON(t *testing.T) {

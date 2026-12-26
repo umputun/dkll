@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -18,7 +20,17 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/umputun/dkll/app/core"
+	"github.com/umputun/dkll/app/server/mocks"
 )
+
+func TestMain(m *testing.M) {
+	tz, err := time.LoadLocation("America/Chicago")
+	if err != nil {
+		panic(err)
+	}
+	time.Local = tz
+	os.Exit(m.Run())
+}
 
 func TestRest_Run(t *testing.T) {
 	ds := &mockDataService{}
@@ -106,7 +118,9 @@ func TestRest_streamCtrl(t *testing.T) {
 	require.NoError(t, err)
 	defer resp.Body.Close() // nolint
 	assert.Equal(t, 200, resp.StatusCode)
-	assert.Equal(t, req, ds.getReq())
+	gotReq := ds.getReq()
+	gotReq.LastID = ""
+	assert.Equal(t, req, gotReq, "same request except for the id moved with each batch sent")
 
 	data, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
@@ -120,6 +134,69 @@ func TestRest_streamCtrl(t *testing.T) {
 	assert.Equal(t, `{"id":"5ce8718aef1d7346a5443a6f","host":"h2","container":"c2","pid":0,"msg":"msg6","ts":"2019-05-24T21:03:35-05:00","cts":"0001-01-01T00:00:00Z"}`,
 		recs[53])
 
+}
+
+func TestRest_streamCtrlSendsEachRecordOnce(t *testing.T) {
+	stored := []core.LogEntry{{ID: "1"}, {ID: "2"}, {ID: "3"}, {ID: "4"}, {ID: "5"}}
+	ds := &mocks.DataServiceMock{FindFunc: func(req core.Request) ([]core.LogEntry, error) {
+		res := []core.LogEntry{}
+		for _, rec := range stored {
+			if rec.ID > req.LastID && len(res) < req.Limit {
+				res = append(res, rec)
+			}
+		}
+		return res, nil
+	}}
+	srv := RestServer{DataService: ds, Limit: 2, StreamDuration: 10 * time.Millisecond}
+	ts := httptest.NewUnstartedServer(srv.router())
+	ts.Config.WriteTimeout = 2 * time.Second
+	ts.Start()
+	defer ts.Close()
+
+	assert.Equal(t, []string{"2", "3", "4", "5"}, streamIDs(t, ts.URL+"/v1/stream?timeout=100ms", core.Request{LastID: "1"}))
+}
+
+func TestRest_streamCtrlOutlivesTimeouts(t *testing.T) {
+	const idle, gap = 400 * time.Millisecond, 150 * time.Millisecond
+	st := time.Now()
+	ds := &mocks.DataServiceMock{FindFunc: func(req core.Request) ([]core.LogEntry, error) {
+		next := 1
+		if req.LastID != "" {
+			next = int(req.LastID[0]-'0') + 1
+		}
+		if next > 5 || time.Since(st) < time.Duration(next)*gap {
+			return []core.LogEntry{}, nil
+		}
+		return []core.LogEntry{{ID: strconv.Itoa(next)}}, nil
+	}}
+	srv := RestServer{DataService: ds, Limit: 10, StreamDuration: 10 * time.Millisecond}
+	ts := httptest.NewUnstartedServer(srv.router())
+	ts.Config.WriteTimeout = 100 * time.Millisecond
+	ts.Start()
+	defer ts.Close()
+
+	ids := streamIDs(t, ts.URL+"/v1/stream?timeout="+idle.String(), core.Request{})
+	assert.Equal(t, []string{"1", "2", "3", "4", "5"}, ids, "active for longer than both the idle and the server write timeouts")
+}
+
+func streamIDs(t *testing.T, url string, req core.Request) (ids []string) {
+	t.Helper()
+	body, err := json.Marshal(req)
+	require.NoError(t, err)
+	resp, err := http.Post(url, "application/json", bytes.NewReader(body)) //nolint:gosec // test server url
+	require.NoError(t, err)
+	defer resp.Body.Close() // nolint
+	require.Equal(t, 200, resp.StatusCode)
+
+	dec := json.NewDecoder(resp.Body)
+	for {
+		rec := core.LogEntry{}
+		if err := dec.Decode(&rec); err != nil {
+			require.ErrorIs(t, err, io.EOF, "stream has to end cleanly")
+			return ids
+		}
+		ids = append(ids, rec.ID)
+	}
 }
 
 type mockDataService struct {

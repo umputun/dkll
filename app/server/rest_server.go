@@ -24,6 +24,11 @@ type RestServer struct {
 	StreamDuration time.Duration
 }
 
+// writeTimeout limits a regular response as a whole and each batch of a streamed one
+const writeTimeout = 30 * time.Second
+
+//go:generate moq -out mocks/data_service_mock.go -pkg mocks -skip-ensure -fmt goimports . DataService
+
 // DataService is accessor to store
 type DataService interface {
 	Find(req core.Request) ([]core.LogEntry, error)
@@ -43,7 +48,7 @@ func (s *RestServer) Run(ctx context.Context) error {
 		Addr:              fmt.Sprintf(":%d", s.Port),
 		Handler:           router,
 		ReadHeaderTimeout: 5 * time.Second,
-		WriteTimeout:      30 * time.Second,
+		WriteTimeout:      writeTimeout,
 		IdleTimeout:       30 * time.Second,
 	}
 	go func() {
@@ -113,9 +118,14 @@ func (s *RestServer) streamCtrl(w http.ResponseWriter, r *http.Request) {
 		req.Limit = s.Limit
 	}
 
-	st := time.Now()
+	rc := http.NewResponseController(w)
+	lastSent := time.Now()
 	for {
 		recs, err := s.DataService.Find(req)
+		// the server sets its write deadline once per request, a stream has to move it to outlive it
+		if e := rc.SetWriteDeadline(time.Now().Add(writeTimeout)); e != nil {
+			log.Printf("[WARN] can't extend write deadline, %v", e)
+		}
 		if err != nil {
 			rest.SendErrorJSON(w, r, log.Default(), http.StatusBadRequest, err, "failed to find records")
 			return
@@ -130,12 +140,14 @@ func (s *RestServer) streamCtrl(w http.ResponseWriter, r *http.Request) {
 			if f, ok := w.(http.Flusher); ok {
 				f.Flush()
 			}
+			req.LastID = recs[len(recs)-1].ID
+			lastSent = time.Now()
 			time.Sleep(s.StreamDuration / 2)
 			continue
 		}
 
 		if len(recs) == 0 {
-			if time.Since(st) > timeout {
+			if time.Since(lastSent) > timeout {
 				return
 			}
 			time.Sleep(s.StreamDuration)

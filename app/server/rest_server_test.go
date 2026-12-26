@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/pkg/errors"
@@ -179,11 +180,108 @@ func TestRest_streamCtrlOutlivesTimeouts(t *testing.T) {
 	assert.Equal(t, []string{"1", "2", "3", "4", "5"}, ids, "active for longer than both the idle and the server write timeouts")
 }
 
+func TestRest_streamCtrlSendsWholeBurstAfterEmptyStart(t *testing.T) {
+	for _, id := range []string{"", "0"} {
+		t.Run("id="+id, func(t *testing.T) {
+			var calls atomic.Int32
+			burst := []core.LogEntry{{ID: "1"}, {ID: "2"}, {ID: "3"}, {ID: "4"}, {ID: "5"}}
+			ds := &mocks.DataServiceMock{FindFunc: func(req core.Request) ([]core.LogEntry, error) {
+				if calls.Add(1) == 1 {
+					return []core.LogEntry{}, nil
+				}
+				if req.LastID == "" || req.LastID == "0" {
+					return burst[len(burst)-req.Limit:], nil
+				}
+				res := []core.LogEntry{}
+				for _, rec := range burst {
+					if rec.ID > req.LastID && len(res) < req.Limit {
+						res = append(res, rec)
+					}
+				}
+				return res, nil
+			}}
+			srv := RestServer{DataService: ds, Limit: 2, StreamDuration: 10 * time.Millisecond}
+			ts := httptest.NewServer(srv.router())
+			defer ts.Close()
+
+			ids := streamIDs(t, ts.URL+"/v1/stream?timeout=100ms", core.Request{LastID: id})
+			assert.Equal(t, []string{"1", "2", "3", "4", "5"}, ids)
+		})
+	}
+}
+
+func TestRest_streamCtrlMovesWriteDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const interval, count = writeTimeout - 10*time.Second, 5
+		st, sent := time.Now(), 0
+		ds := &mocks.DataServiceMock{FindFunc: func(core.Request) ([]core.LogEntry, error) {
+			if sent == count || time.Since(st) < time.Duration(sent)*interval {
+				return []core.LogEntry{}, nil
+			}
+			sent++
+			return []core.LogEntry{{ID: strconv.Itoa(sent)}}, nil
+		}}
+		srv := RestServer{DataService: ds, Limit: 10, StreamDuration: time.Second}
+		wr := &deadlineWriter{ResponseRecorder: httptest.NewRecorder(), deadline: st.Add(writeTimeout)}
+		srv.streamCtrl(wr, httptest.NewRequest("POST", "/v1/stream?timeout=1m", strings.NewReader("{}")))
+
+		assert.Equal(t, http.StatusOK, wr.Code)
+		assert.Equal(t, count, strings.Count(wr.Body.String(), "\n"), "all records sent over %v", time.Since(st))
+	})
+}
+
+type deadlineWriter struct {
+	*httptest.ResponseRecorder
+	deadline time.Time
+}
+
+func (w *deadlineWriter) SetWriteDeadline(deadline time.Time) error {
+	w.deadline = deadline
+	return nil
+}
+
+func (w *deadlineWriter) Write(p []byte) (int, error) {
+	if time.Now().After(w.deadline) {
+		return 0, os.ErrDeadlineExceeded
+	}
+	return w.ResponseRecorder.Write(p)
+}
+
+func TestRest_streamCtrlStopsOnClientDisconnect(t *testing.T) {
+	ds := &mocks.DataServiceMock{FindFunc: func(req core.Request) ([]core.LogEntry, error) {
+		if req.LastID == "" {
+			return []core.LogEntry{{ID: "1"}}, nil
+		}
+		return []core.LogEntry{}, nil
+	}}
+	srv := RestServer{DataService: ds, Limit: 10, StreamDuration: 10 * time.Millisecond}
+	router, done := srv.router(), make(chan struct{})
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(done)
+		router.ServeHTTP(w, r)
+	}))
+	defer ts.Close()
+
+	resp, err := http.Post(ts.URL+"/v1/stream?timeout=4s", "application/json", strings.NewReader("{}"))
+	require.NoError(t, err)
+	rec := core.LogEntry{}
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&rec))
+	assert.Equal(t, "1", rec.ID)
+	require.NoError(t, resp.Body.Close())
+
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("stream still polls after the client has gone")
+	}
+}
+
 func streamIDs(t *testing.T, url string, req core.Request) (ids []string) {
 	t.Helper()
 	body, err := json.Marshal(req)
 	require.NoError(t, err)
-	resp, err := http.Post(url, "application/json", bytes.NewReader(body)) //nolint:gosec // test server url
+	client := http.Client{Timeout: 5 * time.Second}
+	resp, err := client.Post(url, "application/json", bytes.NewReader(body))
 	require.NoError(t, err)
 	defer resp.Body.Close() // nolint
 	require.Equal(t, 200, resp.StatusCode)

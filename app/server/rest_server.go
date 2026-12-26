@@ -11,6 +11,7 @@ import (
 	"github.com/go-pkgz/rest"
 	"github.com/go-pkgz/rest/logger"
 	"github.com/go-pkgz/routegroup"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 
 	"github.com/umputun/dkll/app/core"
 )
@@ -29,7 +30,8 @@ const writeTimeout = 30 * time.Second
 
 //go:generate moq -out mocks/data_service_mock.go -pkg mocks -skip-ensure -fmt goimports . DataService
 
-// DataService is accessor to store
+// DataService is accessor to store. Find returns records after LastID, oldest first.
+// With LastID empty or "0" it returns the newest records, up to the limit, in the same order.
 type DataService interface {
 	Find(req core.Request) ([]core.LogEntry, error)
 	LastPublished() (entry core.LogEntry, err error)
@@ -120,7 +122,7 @@ func (s *RestServer) streamCtrl(w http.ResponseWriter, r *http.Request) {
 
 	rc := http.NewResponseController(w)
 	lastSent := time.Now()
-	for {
+	for r.Context().Err() == nil {
 		recs, err := s.DataService.Find(req)
 		// the server sets its write deadline once per request, a stream has to move it to outlive it
 		if e := rc.SetWriteDeadline(time.Now().Add(writeTimeout)); e != nil {
@@ -149,6 +151,10 @@ func (s *RestServer) streamCtrl(w http.ResponseWriter, r *http.Request) {
 		if len(recs) == 0 {
 			if time.Since(lastSent) > timeout {
 				return
+			}
+			if req.LastID == "" || req.LastID == "0" {
+				// without an id Find returns the newest records only and drops the start of a burst over the limit
+				req.LastID = primitive.NilObjectID.Hex()
 			}
 			time.Sleep(s.StreamDuration)
 			continue

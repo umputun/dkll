@@ -22,7 +22,7 @@ func TestMultiWriter_Write(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, 8, n)
 
-	s1, s2 := w1.String(), w1.String()
+	s1, s2 := w1.String(), w2.String()
 	assert.Equal(t, s1, s2, "both dest writers have the same data")
 	assert.True(t, strings.HasPrefix(w1.String(), `{"msg":"test 123"`))
 	t.Log(s1)

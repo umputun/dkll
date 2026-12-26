@@ -85,6 +85,11 @@ func (w *MultiWriter) Close() error {
 	return errs.ErrorOrNil()
 }
 
+// extJSON makes a JSON line, the line break inside p is escaped and doesn't separate records
 func (w *MultiWriter) extJSON(p []byte) (res []byte, err error) {
-	return json.Marshal(jMsg{Msg: string(p), TS: time.Now(), Host: w.hostname, Group: w.group, Container: w.container})
+	res, err = json.Marshal(jMsg{Msg: string(p), TS: time.Now(), Host: w.hostname, Group: w.group, Container: w.container})
+	if err != nil {
+		return nil, err
+	}
+	return append(res, '\n'), nil
 }

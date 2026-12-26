@@ -5,10 +5,24 @@ builds:
 
 changelog:
   sort: asc
+  filters:
+    exclude:
+      - "^chore: update changelog for"
   groups:
     - title: Fix
-      regexp: '^fix:'
+      regexp: '^fix(\(.+\))?!?:'
+      order: 0
     - title: Features
-      regexp: '^feat:'
+      regexp: '^feat(\(.+\))?!?:'
+      order: 1
+    - title: Performance
+      regexp: '^perf(\(.+\))?!?:'
+      order: 2
+    - title: CI
+      regexp: '^ci(\(.+\))?!?:'
+      order: 3
+    - title: Chore
+      regexp: '^chore(\(.+\))?!?:'
+      order: 4
     - title: Other
       order: 999

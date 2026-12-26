@@ -18,6 +18,15 @@ import (
 	"github.com/umputun/dkll/app/core"
 )
 
+func TestMain(m *testing.M) {
+	tz, err := time.LoadLocation("America/Chicago")
+	if err != nil {
+		panic(err)
+	}
+	time.Local = tz
+	os.Exit(m.Run())
+}
+
 func TestClient(t *testing.T) {
 	ts := prepTestServer(t)
 	defer ts.Close()

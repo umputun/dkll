@@ -215,7 +215,7 @@ Help Options:
 
 ## Development 
 
-- go v1.11 and above required
+- go v1.26 and above required
 - repository uses modules and should be cloned outside of GOPATH
 - `dkll server` tests need mongo up and running, i.e. `docker run -d --name=mongo -p 27017:27017 mongo`
  
